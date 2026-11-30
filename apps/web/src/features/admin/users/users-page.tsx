@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import type { AdminUser } from '@hpc-mail/shared';
+import { MoreHorizontal, Plus, Search, Shuffle } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
+import { type AdminUser, type CreateUserRequest, createUserRequestSchema } from '@hpc-mail/shared';
+import { ApiError } from '@/api/errors';
 import { queryKeys } from '@/api/query-keys';
 import { adminApi } from '@/api/resources';
 import { PageHeader } from '@/components/page-header';
@@ -11,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CopyButton } from '@/components/ui/copy-button';
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,6 +21,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { IconButton } from '@/components/ui/icon-button';
+import { FormField } from '@/components/ui/form-field';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
@@ -33,6 +36,139 @@ function generatePassword(length = 14): string {
   let result = '';
   for (const value of values) result += chars[value % chars.length];
   return result;
+}
+
+function CreateUserAction() {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<string>('user');
+  const [error, setError] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: (payload: CreateUserRequest) => adminApi.createUser(payload),
+    gcTime: 0,
+    onSuccess: () => {
+      toast({ title: '用户已创建', variant: 'success' });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.users });
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : '创建失败，请重试'),
+  });
+
+  function changeOpen(next: boolean) {
+    if (!next && create.isPending) return;
+    setOpen(next);
+    if (!next) {
+      setUsername('');
+      setPassword('');
+      setRole('user');
+      setError(null);
+      create.reset();
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (create.isPending) return;
+    setError(null);
+    const parsed = createUserRequestSchema.safeParse({ username, password, role });
+    if (parsed.success) create.mutate(parsed.data);
+    else setError(parsed.error.issues[0]?.message ?? '请检查输入');
+  }
+
+  const created = create.data;
+  return (
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogTrigger asChild>
+        <Button type="button">
+          <Plus className="size-4" />
+          新增用户
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-md">
+        {created ? (
+          <>
+            <DialogHeader title="用户已创建" description={created.username} />
+            <DialogBody>
+              <div className="flex items-center gap-2 rounded-md border border-line bg-canvas px-3 py-2">
+                <code className="min-w-0 flex-1 break-all font-mono text-sm text-ink">{password}</code>
+                <CopyButton value={password} label="密码" size="sm" />
+              </div>
+            </DialogBody>
+            <DialogFooter>
+              <Button type="button" onClick={() => changeOpen(false)}>完成</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader title="新增用户" description="设置用户名、初始密码和角色。" />
+            <form className="flex min-h-0 flex-col" autoComplete="off" onSubmit={submit}>
+              <DialogBody className="flex flex-col gap-4">
+                <FormField label="用户名">
+                  {(field) => (
+                    <Input
+                      {...field}
+                      value={username}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(event) => setUsername(event.target.value)}
+                      disabled={create.isPending}
+                    />
+                  )}
+                </FormField>
+                <FormField label="初始密码">
+                  {(field) => (
+                    <div className="flex items-center gap-2">
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        type="password"
+                        autoComplete="new-password"
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        disabled={create.isPending}
+                      />
+                      <IconButton
+                        variant="secondary"
+                        className="shrink-0"
+                        aria-label="生成随机密码"
+                        title="生成随机密码"
+                        onClick={() => setPassword(generatePassword(18))}
+                        disabled={create.isPending}
+                      >
+                        <Shuffle className="size-4" />
+                      </IconButton>
+                    </div>
+                  )}
+                </FormField>
+                <FormField label="角色">
+                  {(field) => (
+                    <Select value={role} onValueChange={setRole} disabled={create.isPending}>
+                      <SelectTrigger {...field}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="user">普通用户</SelectItem>
+                        <SelectItem value="admin">管理员</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                </FormField>
+                {error && <p role="alert" className="text-sm text-critical">{error}</p>}
+              </DialogBody>
+              <DialogFooter>
+                <Button type="button" variant="secondary" onClick={() => changeOpen(false)} disabled={create.isPending}>
+                  取消
+                </Button>
+                <Button type="submit" loading={create.isPending}>创建用户</Button>
+              </DialogFooter>
+            </form>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function ResetPasswordDialog({ target, onClose }: { target: AdminUser | null; onClose: () => void }) {
@@ -139,7 +275,7 @@ export function UsersPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="用户管理" description="管理平台账户的角色、状态与密码。" />
+      <PageHeader title="用户管理" description="管理平台账户的角色、状态与密码。" actions={<CreateUserAction />} />
 
       <div className="relative mb-4 max-w-xs">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-tertiary" />
